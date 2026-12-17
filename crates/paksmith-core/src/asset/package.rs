@@ -370,26 +370,29 @@ impl Serialize for ObjectExportView<'_> {
     }
 }
 
-/// Derive a companion file path from an asset path by swapping the extension.
+/// Derive a companion file path from a package path by swapping the extension.
 ///
-/// `"Game/Weapon/Sword.uasset"` + `".uexp"` → `"Game/Weapon/Sword.uexp"`.
-/// Suffix match is case-insensitive (CLI users may type `.UASSET`)
-/// but the stem's casing is preserved — pak entry lookup is
-/// exact-match, so lowercasing the whole path would break entries
-/// that aren't all-lowercase. If `base` does not end in `.uasset`
-/// (any casing), appends `new_ext` directly.
+/// `"Game/Weapon/Sword.uasset"` + `".uexp"` → `"Game/Weapon/Sword.uexp"`,
+/// and likewise for a cooked level: `"Game/Maps/Level.umap"` →
+/// `"Game/Maps/Level.uexp"`. Suffix match is case-insensitive (CLI users
+/// may type `.UASSET`) but the stem's casing is preserved — pak entry
+/// lookup is exact-match, so lowercasing the whole path would break
+/// entries that aren't all-lowercase. If `base` ends in neither
+/// `.uasset` nor `.umap` (any casing), appends `new_ext` directly.
 pub(super) fn derive_companion_path(base: &str, new_ext: &str) -> String {
-    const UASSET_EXT: &str = ".uasset";
-    // `str::get(split_at..)` returns `None` if `split_at` falls
-    // inside a multibyte UTF-8 sequence (a real possibility for
-    // attacker-crafted pak entry paths); the byte-index slice
-    // `base[split_at..]` would panic on the same input and violate
-    // CLAUDE.md's "No panics in core" invariant.
-    if let Some(split_at) = base.len().checked_sub(UASSET_EXT.len())
-        && let Some(tail) = base.get(split_at..)
-        && tail.eq_ignore_ascii_case(UASSET_EXT)
-    {
-        return format!("{}{}", &base[..split_at], new_ext);
+    const PACKAGE_EXTS: [&str; 2] = [".uasset", ".umap"];
+    for ext in PACKAGE_EXTS {
+        // `str::get(split_at..)` returns `None` if `split_at` falls
+        // inside a multibyte UTF-8 sequence (a real possibility for
+        // attacker-crafted pak entry paths); the byte-index slice
+        // `base[split_at..]` would panic on the same input and violate
+        // CLAUDE.md's "No panics in core" invariant.
+        if let Some(split_at) = base.len().checked_sub(ext.len())
+            && let Some(tail) = base.get(split_at..)
+            && tail.eq_ignore_ascii_case(ext)
+        {
+            return format!("{}{}", &base[..split_at], new_ext);
+        }
     }
     format!("{base}{new_ext}")
 }
@@ -2474,6 +2477,20 @@ mod tests {
         assert_eq!(
             derive_companion_path("Game/Weapon/Sword.uasset", ".uexp"),
             "Game/Weapon/Sword.uexp"
+        );
+    }
+
+    #[test]
+    fn derive_companion_path_strips_umap() {
+        // Cooked levels keep their header in `.umap` and their export
+        // data in the same `.uexp` companion as any other package.
+        assert_eq!(
+            derive_companion_path("Game/Maps/Level.umap", ".uexp"),
+            "Game/Maps/Level.uexp"
+        );
+        assert_eq!(
+            derive_companion_path("Game/Maps/Level.UMap", ".ubulk"),
+            "Game/Maps/Level.ubulk"
         );
     }
 
